@@ -1195,31 +1195,16 @@ async function solveLoginTurnstile(page, totalTimeoutMs = 240000) {
         if (after.state === 'turnstile_token_ready') {
             return { ok: true, state: 'turnstile_token_ready', message: `Turnstile token ready (length=${after.length})` };
         }
-        if (after.state === 'turnstile_verification_failed') {
-            lastState = 'turnstile_verification_failed';
-            if (attempt >= maxAttempts) {
-                return { ok: false, state: 'turnstile_verification_failed', message: 'Verification failed after click' };
-            }
-            console.log('[登录阶段] 点击后 Verification failed → 刷新进入下一完整尝试');
-            try { await reloadLoginChallenge(page, 'verification_failed_after_click'); } catch (e) {}
-            continue;
-        }
 
-        // click_no_effect 或 challenge_progress_no_token 或 turnstile_adapter_error
-        lastState = after.state;
-        if (after.state === 'turnstile_adapter_error') {
-            if (attempt >= maxAttempts) {
-                return { ok: false, state: 'turnstile_adapter_error', message: `Turnstile adapter error ${after.errorCode}` };
-            }
-            console.log(`[登录阶段] Turnstile 适配器错误 (${after.errorCode}) → 刷新进入下一完整尝试`);
-            try { await reloadLoginChallenge(page, 'adapter_error'); } catch (e) {}
-            continue;
-        }
-        if (attempt >= maxAttempts) {
-            return { ok: false, state: lastState, message: `after.click sent, state=${after.state}, sawProgress=${after.sawProgress}` };
-        }
-        console.log(`[登录阶段] click sent → state=${after.state} (sawProgress=${after.sawProgress}) → 刷新进入下一完整尝试`);
-        try { await reloadLoginChallenge(page, after.state); } catch (e) {}
+        // 点击已发出但没拿到 token：本轮浏览器会话到此为止，不再刷新重试。
+        // 历史日志里成功的永远是全新会话的第一次尝试；同一会话 reload 重试
+        // 在 Actions 环境从未成功过，只会白白耗时，让后面的代理轮不到。
+        console.log(`[登录阶段] click sent → state=${after.state} (sawProgress=${after.sawProgress}) → 结束本会话，换下一条代理`);
+        return {
+            ok: false,
+            state: after.state,
+            message: `after.click sent, state=${after.state}, sawProgress=${after.sawProgress}`
+        };
     }
 
     const finalInfo = await getTurnstileTokenInfo(page);
