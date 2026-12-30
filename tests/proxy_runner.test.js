@@ -27,6 +27,8 @@ function tests() {
     assert.strictEqual(typeof mod.calculateCooldownUntil, 'function');
     assert.strictEqual(typeof mod.loadCooldowns, 'function');
     assert.strictEqual(typeof mod.isRealProxyNetworkFailure, 'function');
+    assert.strictEqual(typeof mod.isCaptchaProxyFailure, 'function');
+    assert.strictEqual(typeof mod.isProxyRotationFailure, 'function');
     assert.strictEqual(typeof mod.proxyKey, 'function');
     assert.strictEqual(typeof mod.safeProxyId, 'function');
 
@@ -220,6 +222,11 @@ function tests() {
     }));
     assert.strictEqual(mod.isRealProxyNetworkFailure(proxyFailureAttempts[0]), true);
     assert.strictEqual(mod.isRealProxyNetworkFailure({ ...proxyFailureAttempts[0], status: 'login_captcha_required' }), false);
+    assert.strictEqual(mod.isCaptchaProxyFailure({ ...proxyFailureAttempts[0], status: 'login_captcha_required' }), true);
+    assert.strictEqual(mod.isCaptchaProxyFailure(proxyFailureAttempts[0]), false);
+    assert.strictEqual(mod.isProxyRotationFailure({ ...proxyFailureAttempts[0], status: 'login_captcha_required' }), true);
+    assert.strictEqual(mod.isProxyRotationFailure(proxyFailureAttempts[0]), true);
+    assert.strictEqual(mod.isProxyRotationFailure({ ...proxyFailureAttempts[0], code: 1, status: 'error' }), false);
     const directNotReady = {
         attempt: 11,
         proxy: 'direct',

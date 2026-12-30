@@ -138,53 +138,6 @@ if (HTTP_PROXY) {
     }
 }
 
-// --- 注入脚本：Hook Shadow DOM 获取 Turnstile/ALTCHA checkbox 坐标 ---
-const INJECTED_SCRIPT = `
-(function() {
-    if (window.self === window.top) return;
-    try {
-        function getRandomInt(min, max) {
-            return Math.floor(Math.random() * (max - min + 1)) + min;
-        }
-        let screenX = getRandomInt(800, 1200);
-        let screenY = getRandomInt(400, 600);
-        Object.defineProperty(MouseEvent.prototype, 'screenX', { value: screenX });
-        Object.defineProperty(MouseEvent.prototype, 'screenY', { value: screenY });
-    } catch (e) { }
-
-    try {
-        const originalAttachShadow = Element.prototype.attachShadow;
-        Element.prototype.attachShadow = function(init) {
-            const shadowRoot = originalAttachShadow.call(this, init);
-            if (shadowRoot) {
-                const checkAndReport = () => {
-                    const checkbox = shadowRoot.querySelector('input[type="checkbox"]');
-                    if (checkbox) {
-                        const rect = checkbox.getBoundingClientRect();
-                        if (rect.width > 0 && rect.height > 0 && window.innerWidth > 0 && window.innerHeight > 0) {
-                            const xRatio = (rect.left + rect.width / 2) / window.innerWidth;
-                            const yRatio = (rect.top + rect.height / 2) / window.innerHeight;
-                            window.__turnstile_data = { xRatio, yRatio };
-                            return true;
-                        }
-                    }
-                    return false;
-                };
-                if (!checkAndReport()) {
-                    const observer = new MutationObserver(() => {
-                        if (checkAndReport()) observer.disconnect();
-                    });
-                    observer.observe(shadowRoot, { childList: true, subtree: true });
-                }
-            }
-            return shadowRoot;
-        };
-    } catch (e) {
-        console.error('[注入] Hook attachShadow 失败:', e);
-    }
-})();
-`;
-
 async function checkProxy() {
     if (!PROXY_CONFIG) return { ok: true, reachable: true, status: null, category: 'no_proxy', error: null };
     console.log('[代理] 正在验证代理连接...');
@@ -494,7 +447,6 @@ async function prepareCdpAccountPage(browser) {
         });
     }
     page.setDefaultTimeout(60000);
-    await page.addInitScript(INJECTED_SCRIPT);
     return { context, page };
 }
 
@@ -1175,8 +1127,8 @@ async function solveTurnstileIfPresent(page, stageName = "通用", maxAttempts =
 //   turnstile_click_target_missing
 //   click_no_effect            // 点击发出但 frame/URL 无变化，token=0
 //   challenge_progress_no_token // 点击后 frame 有变化/消失，但最终 token=0
-async function solveLoginTurnstile(page, totalTimeoutMs = 180000) {
-    const maxAttempts = 3;
+async function solveLoginTurnstile(page, totalTimeoutMs = 240000) {
+    const maxAttempts = 5;
     let attempt = 0;
     let lastState = 'turnstile_widget_not_ready';
     const overallStart = Date.now();
@@ -1221,7 +1173,7 @@ async function solveLoginTurnstile(page, totalTimeoutMs = 180000) {
 
         console.log('[登录阶段] state=turnstile_widget_ready');
 
-        const autoOk = await waitForAutoTurnstileToken(page, 5000);
+        const autoOk = await waitForAutoTurnstileToken(page, 10000);
         if (autoOk) {
             return { ok: true, state: 'turnstile_token_ready', message: 'Turnstile token ready (auto)' };
         }
@@ -1618,7 +1570,7 @@ async function safeRenewReload(page, reason) {
 //  尝试点击 ALTCHA / Turnstile checkbox（弹窗内）
 // ============================================================
 async function tryClickCaptchaCheckbox(page, modal) {
-    // 策略1: 利用 INJECTED_SCRIPT 注入的 __turnstile_data + CDP 点击
+    // 策略1: challenge frame 坐标 + CDP 点击
     const cdpRes = await attemptTurnstileCdp(page);
     const clickedCdp = !!(cdpRes && (cdpRes.sent === true || cdpRes === true));
     if (clickedCdp) {
@@ -1906,8 +1858,8 @@ async function runMain() {
                 await page.waitForTimeout(200);
             } catch (e) { }
 
-            // 3 轮完整尝试（就绪+单次点击+15s等待），全局 180s
-            const turnstileResult = await solveLoginTurnstile(page, 180000);
+            // 5 轮完整尝试（就绪+单次点击+15s等待），全局 240s
+            const turnstileResult = await solveLoginTurnstile(page, 240000);
             if (!turnstileResult.ok) {
                 const state = turnstileResult.state || 'turnstile_token_missing';
                 console.error(`   >> ⚠️ Turnstile 未通过。state=${state} message=${turnstileResult.message}`);

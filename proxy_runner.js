@@ -31,6 +31,12 @@ const PROXY_COOLDOWN_HOURS = parsePositiveNumber(
     process.env.PROXY_COOLDOWN_HOURS,
     26
 );
+// Turnstile/验证码类失败（login_captcha_required，退出码 42）与代理本身无关：
+// 只做短冷却，避免整条代理被 26 小时屏蔽，让每次运行都能把全部代理轮流试一遍。
+const CAPTCHA_COOLDOWN_HOURS = parsePositiveNumber(
+    process.env.CAPTCHA_COOLDOWN_MINUTES,
+    10
+) / 60;
 const CONFIGURED_MAX_PROXY_SWITCHES = parsePositiveNumber(
     process.env.MAX_PROXY_SWITCHES,
     null
@@ -65,6 +71,7 @@ const CONFIG = {
     MAX_PROXY_SWITCHES: CONFIGURED_MAX_PROXY_SWITCHES,
     COOLDOWN_FILE: path.join(process.cwd(), 'proxy-cooldown.json'),
     COOLDOWN_HOURS: PROXY_COOLDOWN_HOURS,
+    CAPTCHA_COOLDOWN_HOURS,
     PROXIES_FILE: path.join(process.cwd(), 'proxies.txt')
 };
 
@@ -118,6 +125,21 @@ function isRealProxyNetworkFailure(attempt) {
         attempt.code === EXIT_CODE.PROXY_RETRY &&
         attempt.status === 'proxy_retry'
     );
+}
+
+// 登录页 Turnstile 失败（login_captcha_required，退出码 42）也是"这个出口这次过不了"，
+// 同样应该换下一条代理；全部代理都这样时也允许走直连 fallback 再试一次。
+function isCaptchaProxyFailure(attempt) {
+    return Boolean(
+        attempt &&
+        attempt.proxy !== 'direct' &&
+        attempt.code === EXIT_CODE.PROXY_RETRY &&
+        attempt.status === 'login_captcha_required'
+    );
+}
+
+function isProxyRotationFailure(attempt) {
+    return isRealProxyNetworkFailure(attempt) || isCaptchaProxyFailure(attempt);
 }
 
 function makeAttemptRecord(attempt, parsed, childResult) {
@@ -264,15 +286,15 @@ function saveCooldowns(cooldowns) {
     }
 }
 
-function addCooldown(cooldowns, proxyKey, reason) {
-    const until = calculateCooldownUntil();
+function addCooldown(cooldowns, proxyKey, reason, hours = CONFIG.COOLDOWN_HOURS) {
+    const until = calculateCooldownUntil(Math.floor(Date.now() / 1000), hours);
     cooldowns[proxyKey] = { until, reason };
     saveCooldowns(cooldowns);
     console.log(`[proxy-runner] 代理 ${proxyKey} 冷却至 ${new Date(until * 1000).toISOString()}，原因: ${reason}`);
 }
 
-function calculateCooldownUntil(nowSeconds = Math.floor(Date.now() / 1000)) {
-    return nowSeconds + Math.round(CONFIG.COOLDOWN_HOURS * 3600);
+function calculateCooldownUntil(nowSeconds = Math.floor(Date.now() / 1000), hours = CONFIG.COOLDOWN_HOURS) {
+    return nowSeconds + Math.round(hours * 3600);
 }
 
 function removeExpiredCooldowns(cooldowns) {
@@ -728,7 +750,13 @@ async function runProxyWorkflow(attempts) {
         if (code === EXIT_CODE.PROXY_RETRY && selection) {
             const parsed = selection;
             const key = proxyKey(parsed);
-            addCooldown(cooldowns, key, 'proxy_retry_from_action_renew');
+            const captchaFailure = attemptRecord && attemptRecord.status === 'login_captcha_required';
+            addCooldown(
+                cooldowns,
+                key,
+                captchaFailure ? 'login_captcha_from_action_renew' : 'proxy_retry_from_action_renew',
+                captchaFailure ? CONFIG.CAPTCHA_COOLDOWN_HOURS : CONFIG.COOLDOWN_HOURS
+            );
             cooldowns = loadCooldowns();
             console.log(`[proxy-runner] 选择下一个代理`);
             continue;
@@ -759,10 +787,10 @@ async function runProxyWorkflow(attempts) {
         !directFallbackAttempted &&
         candidates.length === 0 &&
         attempts.length > 0 &&
-        attempts.every(isRealProxyNetworkFailure)
+        attempts.every(isProxyRotationFailure)
     ) {
         directFallbackAttempted = true;
-        console.log('[proxy-runner] 所有代理网络故障，启用直连 fallback');
+        console.log('[proxy-runner] 所有代理均未成功（网络失败或登录验证码失败），启用直连 fallback');
 
         const directResult = await runActionRenew(null, attempts.length + 1);
         const directRecord = makeAttemptRecord(attempts.length + 1, null, directResult);
@@ -821,6 +849,8 @@ module.exports = {
     parsePositiveNumber,
     normalizeFinalCode,
     isRealProxyNetworkFailure,
+    isCaptchaProxyFailure,
+    isProxyRotationFailure,
     getMaxProxyAttempts,
     buildProxyCandidateQueue,
     calculateCooldownUntil,
