@@ -368,9 +368,7 @@ TG_BOT_TOKEN
 TG_CHAT_ID
 ```
 
-推荐全部放在 GitHub Secrets 中。
-
-如果你曾经把订阅链接、Webshare 下载链接、代理账号密码或 KataBump 密码公开贴出，建议立即去对应平台重新生成或修改。
+以上内容全部放在 GitHub Secrets 中，不要写进代码、Issue 或 README。
 
 ---
 
