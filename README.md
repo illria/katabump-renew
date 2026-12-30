@@ -14,18 +14,21 @@
 
 当前版本已经支持：
 
-- GitHub Actions 云端定时运行
+- GitHub Actions 云端定时运行（每天 00:00 UTC）
 - Node.js 24 运行环境
-- 多账号批量处理
-- `USERS_JSON` Secret 配置账号
+- 多账号批量处理，`USERS_JSON` Secret 配置账号
 - 可选 Telegram 通知
 - 自动上传运行截图 Artifacts
-- Webshare 代理列表自动下载
-- 从 Webshare 10 个代理中随机选择一个出口
-- 自动写入 `HTTP_PROXY` / `HTTPS_PROXY`
-- 代理出口 IP 检查
-- 识别 KataBump “还没到续期时间”的状态
+- **两个代理来源，可同时使用**：
+  - Webshare 代理列表自动下载（`WEBSHARE_PROXY_LIST_URL`）
+  - 机场订阅链接自动转换为本地 sing-box 代理（`PROXY_SUB_URL`）
+- **代理轮换**：所有可用代理洗牌后逐条尝试，而不是只抽一条
+- 代理冷却持久化（Actions 缓存）：登录验证码类失败冷却 10 分钟，网络类失败冷却 26 小时
+- 代理出口预检（HTTP 200 / 407 / 5xx / transport）
+- 登录 Turnstile：先等 10 秒自动 token；拿不到就点一次 checkbox，仍失败（例如 600010）就**立刻结束本会话、换下一条代理**
+- 识别 KataBump “还没到续期时间”的状态（`not_ready`）
 - 到续期窗口后继续由 Cron 自动重试
+- 所有代理都失败且都是「可换代理」类失败时，**直连再试一次**
 
 ---
 
@@ -35,9 +38,7 @@
 
 ### 1. Fork 仓库
 
-先 Fork 本仓库到你自己的 GitHub 账号。
-
----
+先 Fork 本仓库到你自己的 GitHub 账号，然后在 **Actions** 页面启用 `Katabump Auto Renew` workflow。
 
 ### 2. 配置 GitHub Secrets
 
@@ -65,15 +66,13 @@ Settings → Secrets and variables → Actions → New repository secret
 
 ---
 
-## 🌐 Webshare 代理配置（推荐）
+## 🌐 代理配置（两个来源，可同时用）
+
+KataBump 登录页有 Cloudflare Turnstile，GitHub Actions 的默认出口 IP 经常被判定为机器人（`600010`）。建议至少配置下面两个代理来源之一；**两个都配时，两边的代理会合并进同一个候选池一起轮换**。
+
+### 来源 A：`WEBSHARE_PROXY_LIST_URL`（可选）
 
 地址：https://www.webshare.io/?referral_code=sfojw2m7nss0
-
-如果 GitHub Actions 的默认出口 IP 不稳定，或者访问 KataBump 时容易触发限制，推荐使用 Webshare 代理列表。
-
-当前 workflow 支持下面这个 Secret：
-
-### `WEBSHARE_PROXY_LIST_URL` 可选，但推荐
 
 这个值填写 Webshare 的代理列表下载链接。
 
@@ -99,23 +98,47 @@ http://USERNAME:PASSWORD@HOST:PORT
 
 其中 `PORT` 必须是 1 到 65535 的十进制端口。HTTP URL 中的用户名和密码按 URL 编码填写；不带 `http://` 的行只按 Webshare 格式解释，不会猜测为其他语法。路径、查询参数、片段、多余字段以及包含空白、`@` 或反斜杠的主机会被拒绝。
 
-workflow 会自动执行：
+> 注意：`WEBSHARE_PROXY_LIST_URL` 里包含下载 token，不要写进代码，不要公开贴到 README、Issue 或日志里，只放到 GitHub Secrets。
+
+### 来源 B：`PROXY_SUB_URL`（可选，推荐；本仓库当前用的就是它）
+
+填一个 base64 编码的 v2rayN 风格订阅链接（每行是 `ss://` / `vless://` / `vmess://`）。
+
+workflow 会在「Run proxy runner」之前自动执行：
 
 ```text
-下载 Webshare 代理列表
+下载 sing-box（固定版本 1.14.12，linux-amd64）
 ↓
-随机选择一条代理
+node tools/sub_to_singbox.js：
+  拉取 PROXY_SUB_URL → base64 解码 → 解析 ss / vless / vmess 节点
+  → 随机抽取 24 个 → 生成 singbox-config.json
+  → 每个节点一个 mixed 本地入站：127.0.0.1:11001 … 127.0.0.1:11024
+  → 生成 singbox-proxies.txt（24 行 127.0.0.1:PORT）
 ↓
-转换成 http://USERNAME:PASSWORD@IP:PORT
+sing-box check 校验配置
 ↓
-写入 HTTP_PROXY / HTTPS_PROXY
+后台启动 sing-box run -c singbox-config.json
 ↓
-运行 action_renew.js
+把 singbox-proxies.txt 追加到 proxies.txt
+↓
+交给 proxy_runner.js 与 Webshare 代理一起轮换
 ```
 
-这样 Webshare 后续更换代理 IP 时，通常不需要手动更新 GitHub Secret。只要下载链接仍然有效，Actions 每次都会拉取最新代理列表。
+例如：Webshare 10 条 + 订阅 24 条 = `proxies.txt` 共 34 条有效代理。
 
-> 注意：`WEBSHARE_PROXY_LIST_URL` 里包含下载 token，不要写进代码，不要公开贴到 README、Issue 或日志里，只放到 GitHub Secrets。
+可调参数（写在 workflow 该步骤的 `env` 里）：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `SINGBOX_NODE_LIMIT` | `24` | 每次从订阅里随机抽多少个节点做本地端口 |
+| `SINGBOX_BASE_PORT` | `11001` | 本地端口起始值，节点 i 用 `起始值 + i` |
+
+说明：
+
+- 节点每次运行都会重新随机抽取、打乱顺序，不依赖固定某一个节点。
+- 订阅里的节点如果失效/超时，只会影响那一条代理：预检失败会记为 `proxy_retry` 进入冷却，其余代理继续。
+- 如果 `PROXY_SUB_URL` 为空，这一步会跳过，只用 Webshare 或直连。
+- 如果订阅链接失效导致解析出 0 个节点，`sub_to_singbox.js` 会报错、该步骤失败（日志里看 `[sub_to_singbox]`）。
 
 ---
 
@@ -158,25 +181,81 @@ Run workflow
 
 立即测试一次。
 
+> 注意：GitHub 在仓库 60 天没有任何活动时会自动把 scheduled workflow 停用（显示 Disabled），
+> 需要在 Actions 页面重新 Enable，或者手动 Run workflow 一次。
+
 ---
 
 ## 🧪 如何判断运行成功
 
-进入 GitHub Actions 的运行日志，重点看这些步骤：
+进入 GitHub Actions 的运行日志，重点看这几段：
 
-### 1. Webshare 代理选择
-
-正常日志类似：
+### 1. 代理准备
 
 ```text
 Downloading Webshare proxy list...
 Proxy list downloaded. Lines: 10
-[proxy-runner] 选择代理: HOST:PORT
+[sub_to_singbox] subscription links: 66
+[sub_to_singbox] parsable nodes: 66
+[sub_to_singbox] wrote singbox-config.json with 24 nodes, ports 11001..11024
+[sub_to_singbox] wrote singbox-proxies.txt (24 proxy lines)
+...
+[proxy-runner] proxies.txt 共 34 条有效代理
+[proxy-runner] 已清理 5 条过期冷却
+[proxy-runner] 有效代理 34 条，冷却后候选 34 条，本轮最多检查 34 条
 ```
 
-### 2. 代理检测
+### 2. 代理轮换
 
-当前流程会使用目标登录地址做预检，再由 Playwright 以原生代理配置启动浏览器：
+```text
+[proxy-runner] ===== 代理尝试 1/34 =====
+[proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11018
+...
+[登录阶段] 检测到 Turnstile 错误码 600010，立即结束等待
+[登录阶段] click sent → state=turnstile_adapter_error (sawProgress=false) → 结束本会话，换下一条代理
+[proxy-runner] 代理 127.0.0.1:11018 冷却至 2026-12-30T10:55:42.000Z，原因: login_captcha_from_action_renew
+[proxy-runner] 选择下一个代理
+
+[proxy-runner] ===== 代理尝试 6/34 =====
+[proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11015
+...
+[登录阶段] state=turnstile_token_ready，token length=773
+[登录] 已点击 See 按钮，当前 URL: https://dashboard.katabump.com/servers/edit?id=...
+[Expiry] 续期前 Expiry: 2026-12-30
+[Expiry] 续期后 Expiry: 2027-01-03
+   >> ✅ Expiry changed: 2026-12-30 -> 2027-01-03
+用户处理完成 | 状态: success
+```
+
+一次运行的成功标准是最后一行 `用户处理完成 | 状态: success`（或 `not_ready`），并且 job 显示绿色。
+
+### 3. 退出码与代理处理
+
+`action_renew.js` 的退出码由 `proxy_runner.js` 解读：
+
+| 退出码 | 含义 | proxy_runner 的处理 |
+|---|---|---|
+| `0` | success 续期成功 | 结束，成功 |
+| `3` | not_ready 还没到续期时间 | 归一为成功结束 |
+| `4` | already_renewed 已是最新 | 归一为成功结束 |
+| `42` | PROXY_RETRY：登录 Turnstile 失败（`login_captcha_required`）或代理预检网络失败（`proxy_retry`） | 该代理冷却，换下一条 |
+| `43` | RENEW_CAPTCHA_FAILED：续期弹窗 ALTCHA 失败 | 同一条代理重试 1 次，仍失败换下一条 |
+| `5` | LOGIN_FAILED：账号/密码错误等 | 不重试，结束 |
+| `1` | FATAL：其他错误 | 不换代理，结束 |
+| `6` | NO_PROXY_AVAILABLE：所有代理都在冷却中 / 无有效代理 | 结束 |
+
+代理冷却时间：
+
+```text
+登录验证码类失败（login_captcha_required）：CAPTCHA_COOLDOWN_MINUTES，默认 10 分钟
+网络类失败（proxy_retry）：PROXY_COOLDOWN_HOURS，默认 26 小时
+```
+
+冷却记录保存在 `proxy-cooldown.json`，通过 Actions 缓存跨运行保留；过期的记录会在下次运行时自动清理。
+
+所有代理都失败、且失败类型都属于上表可换代理的两类（42 的两种）时，会**直连再试一次**（不走代理）。
+
+### 4. 预检分类
 
 ```text
 [代理] 检测到配置: 服务器=http://HOST:PORT, 认证=是
@@ -184,9 +263,9 @@ Proxy list downloaded. Lines: 10
 [代理] 目标页面响应：HTTP 200，分类=target_reachable
 ```
 
-预检分类包括 `target_reachable`、`target_server_error`、`proxy_auth_failed`、`upstream_gateway_error` 和 `transport_error`。只有后三者中的代理认证、网关或传输错误会触发代理轮换；普通目标服务器 5xx 不会被错误归因于代理。
+预检分类包括 `target_reachable`、`target_server_error`、`proxy_auth_failed`、`upstream_gateway_error` 和 `transport_error`。只有代理认证、网关或传输错误会触发“代理问题”判定；普通目标服务器 5xx 不会被错误归因于代理。
 
-### 3. 多账号、超时和 Telegram
+### 5. 多账号、超时和 Telegram
 
 单个无效账号会记为登录失败并发送账号级通知，但不会阻断后续正常账号。根 JSON 错误、根结构错误或空账号数组才会使整轮 FATAL。
 
@@ -211,11 +290,15 @@ You can't renew your server yet. You will be able to as of 30 June
 
 这种情况不是脚本失败。等待下一次 Cron 自动运行即可。
 
+> KataBump 免费机：每 4 天续期一次，只能在到期前 2 天内续期；过期 1 天后服务器和文件永久删除。
+
 到可续期日期后，正常续期成功时通常会看到类似：
 
 ```text
-Expiry 已变化: 2026-07-01 → 2026-07-05
-续期成功
+Expiry 续期前 Expiry: 2026-12-30
+[Expiry] 续期后 Expiry: 2027-01-03
+   >> ✅ Expiry changed: 2026-12-30 -> 2027-01-03
+用户处理完成 | 状态: success
 ```
 
 ---
@@ -238,16 +321,19 @@ not_ready_after_x.png
 not_ready_after_x.html
 captcha_required_x.png
 modal_unknown_state_x.png
+login_turnstile_adapter_error_username.png / .html
+login_turnstile_token_missing_username.png / .html
+renew_success_x.png
 error_x.png
 ```
 
-这些文件用于排查登录、续期窗口、页面状态变化等问题。
+这些文件用于排查登录、Turnstile、续期窗口、页面状态变化等问题。
 
 ---
 
 ## 🐧 GitHub Actions Linux 运行环境
 
-Workflow 是本项目唯一支持的运行方式：Ubuntu、Node.js 24、Xvfb，以及由 Playwright 依赖步骤准备的 Chrome。Workflow 会执行 `npm ci`，通过选定代理预检目标登录地址，使用 Playwright 原生代理配置启动浏览器，按顺序处理账号并上传截图 Artifact。
+Workflow 是本项目唯一支持的运行方式：Ubuntu、Node.js 24、Xvfb，以及由 Playwright 依赖步骤准备的 Chrome。Workflow 会执行 `npm ci`，下载代理（Webshare 列表 + 订阅 sing-box 本地端口），通过代理预检目标登录地址，使用 Playwright 原生代理配置启动浏览器，按顺序处理账号并上传截图 Artifact。job 总超时 40 分钟。
 
 ---
 
@@ -256,7 +342,9 @@ Workflow 是本项目唯一支持的运行方式：Ubuntu、Node.js 24、Xvfb，
 ```text
 .
 ├── action_renew.js                  # GitHub Actions 环境使用的续期脚本
-├── proxy_runner.js                   # 代理选择、超时和退出码控制器
+├── proxy_runner.js                   # 代理轮换、冷却、超时和退出码控制器
+├── tools/
+│   └── sub_to_singbox.js             # 订阅链接 → sing-box 多节点配置 + 本地端口列表
 ├── package.json
 ├── README.md                        # 中文说明
 ├── README_EN.md                     # 英文说明
@@ -272,6 +360,7 @@ Workflow 是本项目唯一支持的运行方式：Ubuntu、Node.js 24、Xvfb，
 ```text
 USERS_JSON
 KataBump 邮箱密码
+PROXY_SUB_URL（机场订阅链接）
 WEBSHARE_PROXY_LIST_URL
 HTTP_PROXY 完整链接
 代理用户名和密码
@@ -281,7 +370,7 @@ TG_CHAT_ID
 
 推荐全部放在 GitHub Secrets 中。
 
-如果你曾经把 Webshare 下载链接、代理账号密码或 KataBump 密码公开贴出，建议立即去对应平台重新生成或修改。
+如果你曾经把订阅链接、Webshare 下载链接、代理账号密码或 KataBump 密码公开贴出，建议立即去对应平台重新生成或修改。
 
 ---
 
@@ -289,23 +378,27 @@ TG_CHAT_ID
 
 ### 1. `WEBSHARE_PROXY_LIST_URL is empty`
 
-说明你没有配置 Webshare 下载链接。脚本会不使用 Webshare 代理，继续直连运行。
+说明你没有配置 Webshare 下载链接。只要同时配置了 `PROXY_SUB_URL`，仍然会用订阅节点轮换；两者都没有时，脚本会不走代理直接运行。
 
-### 2. `Proxy line format invalid`
+### 2. `PROXY_SUB_URL is empty, skipping subscription proxies.`
 
-说明 Webshare 下载到的代理列表不是：
+说明没有配置订阅链接，这一步跳过。只配 Webshare 或直连也能跑。
+
+### 3. `Proxy line format invalid`
+
+说明下载到的代理列表不是：
 
 ```text
 IP:PORT:USERNAME:PASSWORD
 ```
 
-请检查 Webshare 下载链接的格式设置。
+请检查 Webshare 下载链接的格式设置。（订阅节点走的是本地 `127.0.0.1:PORT` 行，不受此限。）
 
-### 3. `用户处理完成 | 状态: not_ready`
+### 4. `用户处理完成 | 状态: not_ready`
 
 说明还没到 KataBump 允许续期的时间。不是失败，等下一次 Cron 即可。
 
-### 4. `登录失败`
+### 5. `登录失败`
 
 检查：
 
@@ -316,11 +409,21 @@ USERS_JSON 是否是合法 JSON
 账号是否需要人工登录确认
 ```
 
-### 5. `target_server_error`
+### 6. `target_server_error`
 
 HTTP 500、501、505 等普通目标服务器错误说明请求已经到达目标服务，不会因此冷却代理。HTTP 407 表示代理认证失败；502、503、504 表示上游网关错误；网络超时、DNS 失败和连接重置会归类为 `transport_error`。
 
-### 6. Actions 有 Node 20 弃用提示
+### 7. 日志里大量 `Turnstile 错误码 600010`
+
+Cloudflare 判定当前出口/会话为机器人。现在每条新代理都是全新的 Chrome 会话，第一次拿不到 token 就立刻放弃该代理，由 `proxy_runner` 换下一条；只有「widget 未就绪」这类前置状态才会在同一会话里重试（最多 5 次）。这就是为什么要用 `PROXY_SUB_URL` 提供多个不同出口的节点。
+
+### 8. `[sub_to_singbox] ...` 报错
+
+- 订阅链接过期/被重置：重新生成订阅链接，更新 `PROXY_SUB_URL` Secret。
+- 订阅格式不是 base64 的 v2rayN 格式（`ss://` / `vless://` / `vmess://`）：本项目只解析这三种。
+- 单节点失效不影响整个运行：只会让那一条本地端口预检失败后被冷却。
+
+### 9. Actions 有 Node 20 弃用提示
 
 当前 workflow 已使用：
 
