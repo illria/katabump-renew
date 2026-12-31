@@ -784,6 +784,7 @@ async function runProxyWorkflow(attempts) {
     }
 
     if (
+        process.env.DISABLE_DIRECT_FALLBACK !== '1' &&
         !directFallbackAttempted &&
         candidates.length === 0 &&
         attempts.length > 0 &&
