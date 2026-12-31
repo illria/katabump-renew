@@ -14,7 +14,7 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
 - **Multi-account** via the `USERS_JSON` secret.
 - **Two proxy sources, used together**:
   - Webshare list downloaded from `WEBSHARE_PROXY_LIST_URL`.
-  - A v2rayN-style base64 subscription (`ss://` / `vless://` / `vmess://`) from `PROXY_SUB_URL`, converted by `tools/sub_to_singbox.js` into a sing-box config with one local mixed inbound per node (`127.0.0.1:11001 … 11024`, 24 randomly sampled nodes per run).
+  - A v2rayN-style base64 subscription (`ss://` / `vless://` / `vmess://`) from `PROXY_SUB_URL`, converted by `tools/sub_to_singbox.js` into a sing-box config with one local mixed inbound per node (`127.0.0.1:11001 … 11066`, all nodes in the subscription per run).
 - **Proxy rotation**: all non-cooling proxies are shuffled and tried one by one; every proxy attempt is a fresh Chrome session.
 - **Cooldowns persisted in Actions cache** (`proxy-cooldown.json`):
   - login captcha failures: 10 minutes (`CAPTCHA_COOLDOWN_MINUTES`)
@@ -53,11 +53,11 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
    ### `PROXY_SUB_URL` (optional, recommended)
    A base64 v2rayN-style subscription link (one `ss://` / `vless://` / `vmess://` URI per line). On every run the workflow:
    1. downloads sing-box 1.14.12 (linux-amd64, glibc) from the SagerNet GitHub release;
-   2. runs `node tools/sub_to_singbox.js`: fetches the subscription, parses the nodes, randomly picks `SINGBOX_NODE_LIMIT` nodes (default **24**), writes `singbox-config.json` (one mixed inbound `127.0.0.1:11001+i` per node, routed to that node) and `singbox-proxies.txt` (`127.0.0.1:PORT` lines);
+   2. runs `node tools/sub_to_singbox.js`: fetches the subscription, parses the nodes, takes up to `SINGBOX_NODE_LIMIT` nodes (the workflow sets **66**, i.e. all parsed nodes; the script default is 24), writes `singbox-config.json` (one mixed inbound `127.0.0.1:11001+i` per node, routed to that node) and `singbox-proxies.txt` (`127.0.0.1:PORT` lines);
    3. `sing-box check -c singbox-config.json`, starts `sing-box run` in the background;
-   4. appends `singbox-proxies.txt` to `proxies.txt`, so `proxy_runner.js` rotates through Webshare + subscription nodes in one shuffled pool (e.g. 10 + 24 = 34 candidates).
+   4. appends `singbox-proxies.txt` to `proxies.txt`, so `proxy_runner.js` rotates through Webshare + subscription nodes in one shuffled pool (e.g. 10 + 66 = 76 candidates).
 
-   Optional env knobs for that step: `SINGBOX_NODE_LIMIT` (default 24), `SINGBOX_BASE_PORT` (default 11001).
+   Optional env knobs for that step: `SINGBOX_NODE_LIMIT` (workflow sets 66; script default 24), `SINGBOX_BASE_PORT` (default 11001).
    If `PROXY_SUB_URL` is empty the step is skipped; a broken subscription makes the step fail (see `[sub_to_singbox]` in the log).
 
 5. **(Optional) Telegram**: `TG_BOT_TOKEN` (from @BotFather) and `TG_CHAT_ID`.
@@ -74,16 +74,16 @@ Proxy preparation:
 Downloading Webshare proxy list...
 Proxy list downloaded. Lines: 10
 [sub_to_singbox] subscription links: 66
-[sub_to_singbox] wrote singbox-config.json with 24 nodes, ports 11001..11024
+[sub_to_singbox] wrote singbox-config.json with 66 nodes, ports 11001..11066
 ...
-[proxy-runner] proxies.txt 共 34 条有效代理
-[proxy-runner] 有效代理 34 条，冷却后候选 34 条，本轮最多检查 34 条
+[proxy-runner] proxies.txt 共 76 条有效代理
+[proxy-runner] 有效代理 76 条，冷却后候选 76 条，本轮最多检查 76 条
 ```
 
 Rotation:
 
 ```text
-[proxy-runner] ===== 代理尝试 1/34 =====
+[proxy-runner] ===== 代理尝试 1/76 =====
 [proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11018
 ...
 [登录阶段] 检测到 Turnstile 错误码 600010，立即结束等待
@@ -91,7 +91,7 @@ Rotation:
 [proxy-runner] 代理 127.0.0.1:11018 冷却至 ...，原因: login_captcha_from_action_renew
 [proxy-runner] 选择下一个代理
 
-[proxy-runner] ===== 代理尝试 6/34 =====
+[proxy-runner] ===== 代理尝试 6/76 =====
 [proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11015
 ...
 [登录阶段] state=turnstile_token_ready，token length=773

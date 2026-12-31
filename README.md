@@ -111,9 +111,9 @@ workflow 会在「Run proxy runner」之前自动执行：
 ↓
 node tools/sub_to_singbox.js：
   拉取 PROXY_SUB_URL → base64 解码 → 解析 ss / vless / vmess 节点
-  → 随机抽取 24 个 → 生成 singbox-config.json
-  → 每个节点一个 mixed 本地入站：127.0.0.1:11001 … 127.0.0.1:11024
-  → 生成 singbox-proxies.txt（24 行 127.0.0.1:PORT）
+  → 抽取 66 个（订阅里的全部节点）→ 生成 singbox-config.json
+  → 每个节点一个 mixed 本地入站：127.0.0.1:11001 … 127.0.0.1:11066
+  → 生成 singbox-proxies.txt（66 行 127.0.0.1:PORT）
 ↓
 sing-box check 校验配置
 ↓
@@ -124,13 +124,13 @@ sing-box check 校验配置
 交给 proxy_runner.js 与 Webshare 代理一起轮换
 ```
 
-例如：Webshare 10 条 + 订阅 24 条 = `proxies.txt` 共 34 条有效代理。
+例如：Webshare 10 条 + 订阅 66 条 = `proxies.txt` 共 76 条有效代理。
 
 可调参数（写在 workflow 该步骤的 `env` 里）：
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `SINGBOX_NODE_LIMIT` | `24` | 每次从订阅里随机抽多少个节点做本地端口 |
+| `SINGBOX_NODE_LIMIT` | workflow 中设为 `66`（脚本默认 24） | 每次从订阅里抽多少个节点做本地端口；66 = 全部节点 |
 | `SINGBOX_BASE_PORT` | `11001` | 本地端口起始值，节点 i 用 `起始值 + i` |
 
 说明：
@@ -197,18 +197,18 @@ Downloading Webshare proxy list...
 Proxy list downloaded. Lines: 10
 [sub_to_singbox] subscription links: 66
 [sub_to_singbox] parsable nodes: 66
-[sub_to_singbox] wrote singbox-config.json with 24 nodes, ports 11001..11024
-[sub_to_singbox] wrote singbox-proxies.txt (24 proxy lines)
+[sub_to_singbox] wrote singbox-config.json with 66 nodes, ports 11001..11066
+[sub_to_singbox] wrote singbox-proxies.txt (66 proxy lines)
 ...
-[proxy-runner] proxies.txt 共 34 条有效代理
+[proxy-runner] proxies.txt 共 76 条有效代理
 [proxy-runner] 已清理 5 条过期冷却
-[proxy-runner] 有效代理 34 条，冷却后候选 34 条，本轮最多检查 34 条
+[proxy-runner] 有效代理 76 条，冷却后候选 76 条，本轮最多检查 76 条
 ```
 
 ### 2. 代理轮换
 
 ```text
-[proxy-runner] ===== 代理尝试 1/34 =====
+[proxy-runner] ===== 代理尝试 1/76 =====
 [proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11018
 ...
 [登录阶段] 检测到 Turnstile 错误码 600010，立即结束等待
@@ -216,7 +216,7 @@ Proxy list downloaded. Lines: 10
 [proxy-runner] 代理 127.0.0.1:11018 冷却至 2026-12-30T10:55:42.000Z，原因: login_captcha_from_action_renew
 [proxy-runner] 选择下一个代理
 
-[proxy-runner] ===== 代理尝试 6/34 =====
+[proxy-runner] ===== 代理尝试 6/76 =====
 [proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11015
 ...
 [登录阶段] state=turnstile_token_ready，token length=773

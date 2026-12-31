@@ -89,6 +89,7 @@ jobs:
     - name: Start subscription proxies (sing-box)
       env:
         PROXY_SUB_URL: ${{ secrets.PROXY_SUB_URL }}
+        SINGBOX_NODE_LIMIT: '66'
       run: |
         if [ -n "$PROXY_SUB_URL" ]; then
           set -e
