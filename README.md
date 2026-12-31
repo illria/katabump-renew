@@ -135,7 +135,7 @@ sing-box check 校验配置
 
 说明：
 
-- 节点每次运行都会重新随机抽取、打乱顺序，不依赖固定某一个节点。
+- 节点按 server:port 固定排序，本地端口与节点一一对应（`proxy-cooldown.json` 按 `127.0.0.1:PORT` 记录的冷却跨运行仍指向同一个节点）；`proxy_runner` 仍会在候选队列里打乱尝试顺序。
 - 订阅里的节点如果失效/超时，只会影响那一条代理：预检失败会记为 `proxy_retry` 进入冷却，其余代理继续。
 - 如果 `PROXY_SUB_URL` 为空，这一步会跳过，只用 Webshare 或直连。
 - 如果订阅链接失效导致解析出 0 个节点，`sub_to_singbox.js` 会报错、该步骤失败（日志里看 `[sub_to_singbox]`）。

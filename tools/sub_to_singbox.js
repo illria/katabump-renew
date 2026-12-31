@@ -155,7 +155,9 @@ async function main() {
     }
     console.log(`[sub_to_singbox] parsable nodes: ${nodes.length}`);
 
-    shuffle(nodes);
+    // 固定顺序（按 server:port 排序）：本地端口与节点一一对应，
+    // proxy-cooldown.json 里按 127.0.0.1:PORT 保存的冷却记录跨运行仍然指向同一个节点。
+    nodes.sort((a, b) => `${a.server}:${a.server_port}`.localeCompare(`${b.server}:${b.server_port}`));
     const chosen = nodes.slice(0, Math.max(1, NODE_LIMIT));
 
     const inbounds = [];
