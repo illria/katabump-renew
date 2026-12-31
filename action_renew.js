@@ -101,7 +101,7 @@ const CDP_CONNECT_DELAY_MS = 2_000;
 let PROXY_CONFIG = null;
 let PROXY_CONFIG_ERROR = null;
 let DEBUG_PORT = null;
-let activeBrowserConnection = null;
+let activeBrowserContext = null;
 let activeCdpAnchorPage = null;
 let activeChromeChild = null;
 let activeChromeUserDataDir = null;
@@ -320,102 +320,27 @@ function waitForChromePort(port, child, timeoutMs = CHROME_BOOT_TIMEOUT_MS) {
 }
 
 async function launchChrome() {
-    DEBUG_PORT = await getAvailableDebugPort();
     activeChromeUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), `katabump-chrome-${process.pid}-`));
-    activeChromeDiagnostics = { stdout: '', stderr: '' };
-    console.log(`检查 Chrome 调试端口 ${DEBUG_PORT}...`);
-
     const launchOptions = buildBrowserLaunchOptions(PROXY_CONFIG);
-    const args = [
-        ...launchOptions.args,
-        '--remote-debugging-address=127.0.0.1',
-        `--remote-debugging-port=${DEBUG_PORT}`,
-        `--user-data-dir=${activeChromeUserDataDir}`
-    ];
-    if (PROXY_CONFIG) {
-        args.push(`--proxy-server=${PROXY_CONFIG.server}`);
-        args.push('--proxy-bypass-list=<-loopback>');
-    }
-
-    console.log(`正在启动 Chrome (路径: ${CHROME_PATH})...`);
-    activeChromeChild = spawn(CHROME_PATH, args, {
-        detached: false,
-        stdio: ['ignore', 'pipe', 'pipe']
-    });
-    activeChromeChild.stdout.on('data', (chunk) => appendChromeDiagnostic('stdout', chunk));
-    activeChromeChild.stderr.on('data', (chunk) => appendChromeDiagnostic('stderr', chunk));
+    console.log(`正在启动 Chrome (路径: ${CHROME_PATH})，playwright-extra stealth 已启用...`);
 
     try {
-        await waitForChromeSpawn(activeChromeChild);
+        activeBrowserContext = await chromium.launchPersistentContext(activeChromeUserDataDir, {
+            ...launchOptions,
+            executablePath: CHROME_PATH,
+            timeout: CHROME_BOOT_TIMEOUT_MS
+        });
+        console.log('Chrome 已启动 (launchPersistentContext + stealth)');
     } catch (error) {
-        if (error.code === 'chrome_exited_before_cdp') {
-            logChromeDiagnostic('子进程已提前退出', error);
-        } else {
-            logChromeDiagnostic(`启动失败: ${error.message}`);
-        }
+        console.error('[Chrome] launchPersistentContext 失败:', error.message);
         await closeActiveChrome();
-        throw error;
-    }
-
-    console.log('正在等待 Chrome 初始化...');
-    const portResult = await waitForChromePort(DEBUG_PORT, activeChromeChild);
-    if (!portResult.ok) {
-        if (portResult.code === 'chrome_exited_before_cdp') {
-            const error = makeChromeStartupError(
-                portResult.code,
-                `Chrome 在 CDP 初始化前退出: code=${portResult.exitCode ?? 'null'} signal=${portResult.signal ?? 'null'}`,
-                portResult
-            );
-            logChromeDiagnostic('子进程已提前退出', error);
-            await closeActiveChrome();
-            throw error;
-        }
-        if (portResult.code === 'chrome_spawn_error') {
-            const error = makeChromeStartupError(
-                portResult.code,
-                `Chrome 启动错误: ${portResult.error ? portResult.error.message : 'unknown error'}`,
-                portResult
-            );
-            logChromeDiagnostic(`启动错误: ${error.message}`);
-            await closeActiveChrome();
-            throw error;
-        }
-
-        const error = makeChromeStartupError(
-            'chrome_cdp_timeout',
-            `Chrome 调试端口 ${DEBUG_PORT} 未在 ${CHROME_BOOT_TIMEOUT_MS}ms 内就绪`,
-            portResult
-        );
-        logChromeDiagnostic(`调试端口 ${DEBUG_PORT} 等待超时`);
-        await closeActiveChrome();
-        throw error;
+        throw makeChromeStartupError('chrome_launch_failed', `Chrome 启动失败: ${error.message}`, { cause: error });
     }
 }
 
-async function connectToChrome() {
-    if (!DEBUG_PORT) throw new Error('Chrome 调试端口未初始化');
-    console.log('正在连接 Chrome...');
-    let lastError = null;
-    for (let attempt = 1; attempt <= CDP_CONNECT_ATTEMPTS; attempt++) {
-        try {
-            activeBrowserConnection = await chromium.connectOverCDP(`http://127.0.0.1:${DEBUG_PORT}`);
-            console.log('连接成功！');
-            return activeBrowserConnection;
-        } catch (error) {
-            lastError = error;
-            console.error(`连接尝试 ${attempt}/${CDP_CONNECT_ATTEMPTS} 失败`);
-            if (attempt < CDP_CONNECT_ATTEMPTS) {
-                await new Promise(resolve => setTimeout(resolve, CDP_CONNECT_DELAY_MS));
-            }
-        }
-    }
-    throw new Error(`CDP 连接失败: ${lastError ? lastError.message : 'unknown error'}`);
-}
-
-async function ensureCdpAnchorPage(browser) {
-    const contexts = browser.contexts();
-    const context = contexts[0];
-    if (!context) throw new Error('CDP 浏览器没有可用的默认 BrowserContext');
+async function ensureCdpAnchorPage() {
+    const context = activeBrowserContext;
+    if (!context) throw new Error('没有可用的浏览器 Context');
 
     if (!activeCdpAnchorPage || activeCdpAnchorPage.isClosed()) {
         const existingPages = context.pages();
@@ -426,8 +351,8 @@ async function ensureCdpAnchorPage(browser) {
     return { context, page: activeCdpAnchorPage };
 }
 
-async function prepareCdpAccountPage(browser) {
-    const { context } = await ensureCdpAnchorPage(browser);
+async function prepareCdpAccountPage() {
+    const { context } = await ensureCdpAnchorPage();
     await context.clearCookies();
 
     // 先创建账号页，确保 Chrome 始终保留 anchor page，不关闭最后一个窗口。
@@ -440,40 +365,13 @@ async function prepareCdpAccountPage(browser) {
         }
     }
 
-    if (PROXY_CONFIG && PROXY_CONFIG.username && PROXY_CONFIG.password && typeof context.setHTTPCredentials === 'function') {
-        await context.setHTTPCredentials({
-            username: PROXY_CONFIG.username,
-            password: PROXY_CONFIG.password
-        });
-    }
     page.setDefaultTimeout(60000);
     return { context, page };
 }
 
 async function closeActiveChrome() {
-    const chrome = activeChromeChild;
     const userDataDir = activeChromeUserDataDir;
-    activeChromeChild = null;
     activeChromeUserDataDir = null;
-
-    if (chrome && chrome.exitCode === null) {
-        try { chrome.kill('SIGTERM'); } catch (error) { }
-        await new Promise(resolve => {
-            let settled = false;
-            const finish = () => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                resolve();
-            };
-            const timer = setTimeout(finish, 3000);
-            chrome.once('exit', finish);
-            chrome.once('error', finish);
-        });
-        if (chrome.exitCode === null) {
-            try { chrome.kill('SIGKILL'); } catch (error) { }
-        }
-    }
 
     if (userDataDir) {
         try {
@@ -1762,43 +1660,36 @@ async function runMain() {
         }
     }
 
-    let browser = null;
     let startupReady = false;
     let startupError = null;
     for (let startupAttempt = 1; startupAttempt <= 2; startupAttempt++) {
         try {
             await launchChrome();
-            browser = await connectToChrome();
-            await ensureCdpAnchorPage(browser);
+            await ensureCdpAnchorPage();
             startupReady = true;
             startupError = null;
             break;
         } catch (error) {
-            browser = null;
             startupReady = false;
             startupError = error;
             await closeActiveBrowser();
             await closeActiveChrome();
 
-            const canRetry = startupAttempt === 1 && [
-                'chrome_exited_before_cdp',
-                'chrome_cdp_timeout'
-            ].includes(error.code);
-            if (canRetry) {
-                console.error(`[主流程] Chrome/CDP 启动失败（${error.code}），同一代理重启一次`);
+            if (startupAttempt === 1) {
+                console.error(`[主流程] Chrome 启动失败（${error.message}），同一代理重启一次`);
                 continue;
             }
             break;
         }
     }
 
-    if (!startupReady || !browser) {
-        const error = startupError || new Error('Chrome/CDP 启动失败');
-        console.error('[主流程] Chrome/CDP 启动失败:', error.code ? `${error.code}: ${error.message}` : error.message);
+    if (!startupReady) {
+        const error = startupError || new Error('Chrome 启动失败');
+        console.error('[主流程] Chrome 启动失败:', error.code ? `${error.code}: ${error.message}` : error.message);
         setLatestActionResult({
             exitCode: EXIT_CODE.FATAL,
             status: 'error',
-            message: `Chrome/CDP startup failed${error.code ? ` (${error.code})` : ''}: ${error.message}`
+            message: `Chrome startup failed${error.code ? ` (${error.code})` : ''}: ${error.message}`
         });
         return EXIT_CODE.FATAL;
     }
@@ -1830,7 +1721,7 @@ async function runMain() {
                 blockMessage = `Invalid account configuration: ${user.__invalidReason}`;
             } else {
             // CDP 模式使用历史成功链路的默认 Context；每个账号关闭 page、清 Cookie，避免会话串联。
-            const preparedPage = await prepareCdpAccountPage(browser);
+            const preparedPage = await prepareCdpAccountPage();
             context = preparedPage.context;
             page = preparedPage.page;
 
@@ -2619,12 +2510,12 @@ async function runMain() {
 }
 
 async function closeActiveBrowser() {
-    const browser = activeBrowserConnection;
+    const context = activeBrowserContext;
     const anchorPage = activeCdpAnchorPage;
-    activeBrowserConnection = null;
+    activeBrowserContext = null;
     activeCdpAnchorPage = null;
 
-    if (!browser) {
+    if (!context) {
         if (anchorPage) {
             try {
                 if (!anchorPage.isClosed()) await anchorPage.close();
@@ -2635,26 +2526,18 @@ async function closeActiveBrowser() {
         return;
     }
 
-    let contexts = [];
+    let pages = [];
     try {
-        contexts = browser.contexts();
+        pages = context.pages();
     } catch (error) {
-        console.error('[cleanup] 无法读取浏览器 Context:', error.message);
+        console.error('[cleanup] 无法读取 Context 页面:', error.message);
     }
-    for (const context of contexts) {
-        let pages = [];
+    for (const page of pages) {
+        if (page === anchorPage) continue;
         try {
-            pages = context.pages();
+            await page.close();
         } catch (error) {
-            console.error('[cleanup] 无法读取 Context 页面:', error.message);
-        }
-        for (const page of pages) {
-            if (page === anchorPage) continue;
-            try {
-                await page.close();
-            } catch (error) {
-                console.error('[cleanup] 残留 page 关闭失败:', error.message);
-            }
+            console.error('[cleanup] 残留 page 关闭失败:', error.message);
         }
     }
 
@@ -2667,17 +2550,10 @@ async function closeActiveBrowser() {
         }
     }
 
-    for (const context of contexts) {
-        try {
-            await context.close();
-        } catch (error) {
-            console.error('[cleanup] 残留 Context 关闭失败:', error.message);
-        }
-    }
     try {
-        await browser.close();
+        await context.close();
     } catch (error) {
-        console.error('[cleanup] browser.close 失败:', error.message);
+        console.error('[cleanup] context.close 失败:', error.message);
     }
 }
 
