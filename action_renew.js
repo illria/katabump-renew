@@ -85,7 +85,11 @@ function writeActionResult(exitCode) {
     }
 }
 
-chromium.use(stealth);
+// cookie 模式下不启用 stealth：它的 user-agent-override 会把 navigator.userAgent 改成
+// Windows Chrome，和抓 cookie 的浏览器身份（macOS UA + zh-CN）对不上，服务端会踢掉会话。
+if (!process.env.KATABUMP_COOKIES) {
+    chromium.use(stealth);
+}
 
 const CHROME_PATH = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 process.env.NO_PROXY = 'localhost,127.0.0.1';
@@ -1580,6 +1584,33 @@ async function tryRestoreCookieSession(page) {
         if (/\/auth\/login/i.test(url)) {
             console.log('[Cookie] cookie 已失效（被重定向到登录页），退回正常登录流程');
             return false;
+        }
+        // zh-CN locale 下站点界面是中文（按钮「续期」），后面的选择器都按英文写；
+        // 直接用页面里的 set-lang 表单 POST lang=en，把界面切回英文。
+        try {
+            const langResult = await page.evaluate(async () => {
+                try {
+                    const forms = Array.from(document.querySelectorAll('form[action*="set-lang"]'));
+                    const form = forms.find(f => f.querySelector('button[value="en"]'));
+                    if (!form) return 'noform';
+                    const fd = new FormData(form);
+                    fd.set('lang', 'en');
+                    const r = await fetch(form.action, { method: 'POST', body: fd, credentials: 'include' });
+                    return 'status:' + r.status;
+                } catch (e) {
+                    return 'err:' + e.message;
+                }
+            });
+            console.log('[Cookie] 设置站点语言 result:', langResult);
+            await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 });
+            await page.waitForTimeout(800);
+            console.log(`[Cookie] 重新加载后 URL: ${page.url()}`);
+            if (/\/auth\/login/i.test(page.url())) {
+                console.log('[Cookie] 设置语言后回到登录页，cookie 不可用，退回正常登录流程');
+                return false;
+            }
+        } catch (e) {
+            console.log('[Cookie] 切换站点语言失败（继续按英文选择器尝试）:', e.message);
         }
         return true;
     } catch (e) {
