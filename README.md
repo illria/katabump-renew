@@ -19,9 +19,8 @@
 - 多账号批量处理，`USERS_JSON` Secret 配置账号
 - 可选 Telegram 通知
 - 自动上传运行截图 Artifacts
-- **两个代理来源，可同时使用**：
-  - Webshare 代理列表自动下载（`WEBSHARE_PROXY_LIST_URL`）
-  - 机场订阅链接自动转换为本地 sing-box 代理（`PROXY_SUB_URL`）
+- 机场订阅链接自动转换为本地 sing-box 代理（`PROXY_SUB_URL`），**当前 workflow 只用订阅代理**
+- Webshare 代理拉取步骤已暂时去掉（`WEBSHARE_PROXY_LIST_URL` 的说明保留在下面）
 - **代理轮换**：所有可用代理洗牌后逐条尝试，而不是只抽一条
 - 代理冷却持久化（Actions 缓存）：登录验证码类失败冷却 10 分钟，网络类失败冷却 26 小时
 - 代理出口预检（HTTP 200 / 407 / 5xx / transport）
@@ -66,9 +65,9 @@ Settings → Secrets and variables → Actions → New repository secret
 
 ---
 
-## 🌐 代理配置（两个来源，可同时用）
+## 🌐 代理配置（订阅代理）
 
-KataBump 登录页有 Cloudflare Turnstile，GitHub Actions 的默认出口 IP 经常被判定为机器人（`600010`）。建议至少配置下面两个代理来源之一；**两个都配时，两边的代理会合并进同一个候选池一起轮换**。
+KataBump 登录页有 Cloudflare Turnstile，GitHub Actions 的默认出口 IP 经常被判定为机器人（`600010`）。**目前 workflow 只使用 `PROXY_SUB_URL` 的订阅代理**（Webshare 的下载步骤已暂时去掉）；下面「来源 A」的说明保留，方便以后恢复。
 
 ### 来源 A：`WEBSHARE_PROXY_LIST_URL`（可选）
 
@@ -119,12 +118,12 @@ sing-box check 校验配置
 ↓
 后台启动 sing-box run -c singbox-config.json
 ↓
-把 singbox-proxies.txt 追加到 proxies.txt
+把 singbox-proxies.txt 写成 proxies.txt
 ↓
-交给 proxy_runner.js 与 Webshare 代理一起轮换
+交给 proxy_runner.js 轮换
 ```
 
-例如：Webshare 10 条 + 订阅 66 条 = `proxies.txt` 共 76 条有效代理。
+`proxies.txt` 共 66 条有效代理（全部来自订阅）。
 
 可调参数（写在 workflow 该步骤的 `env` 里）：
 
@@ -137,7 +136,7 @@ sing-box check 校验配置
 
 - 节点按 server:port 固定排序，本地端口与节点一一对应（`proxy-cooldown.json` 按 `127.0.0.1:PORT` 记录的冷却跨运行仍指向同一个节点）；`proxy_runner` 仍会在候选队列里打乱尝试顺序。
 - 订阅里的节点如果失效/超时，只会影响那一条代理：预检失败会记为 `proxy_retry` 进入冷却，其余代理继续。
-- 如果 `PROXY_SUB_URL` 为空，这一步会跳过，只用 Webshare 或直连。
+- 如果 `PROXY_SUB_URL` 为空，这一步会跳过；此时 `proxies.txt` 不存在，`proxy_runner` 会直连运行。
 - 如果订阅链接失效导致解析出 0 个节点，`sub_to_singbox.js` 会报错、该步骤失败（日志里看 `[sub_to_singbox]`）。
 
 ---
@@ -194,22 +193,20 @@ Run workflow
 ### 1. 代理准备
 
 ```text
-Downloading Webshare proxy list...
-Proxy list downloaded. Lines: 10
 [sub_to_singbox] subscription links: 66
 [sub_to_singbox] parsable nodes: 66
 [sub_to_singbox] wrote singbox-config.json with 66 nodes, ports 11001..11066
 [sub_to_singbox] wrote singbox-proxies.txt (66 proxy lines)
 ...
-[proxy-runner] proxies.txt 共 76 条有效代理
+[proxy-runner] proxies.txt 共 66 条有效代理
 [proxy-runner] 已清理 5 条过期冷却
-[proxy-runner] 有效代理 76 条，冷却后候选 76 条，本轮最多检查 76 条
+[proxy-runner] 有效代理 66 条，冷却后候选 66 条，本轮最多检查 66 条
 ```
 
 ### 2. 代理轮换
 
 ```text
-[proxy-runner] ===== 代理尝试 1/76 =====
+[proxy-runner] ===== 代理尝试 1/66 =====
 [proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11018
 ...
 [登录阶段] 检测到 Turnstile 错误码 600010，立即结束等待
@@ -217,7 +214,7 @@ Proxy list downloaded. Lines: 10
 [proxy-runner] 代理 127.0.0.1:11018 冷却至 2026-12-30T10:55:42.000Z，原因: login_captcha_from_action_renew
 [proxy-runner] 选择下一个代理
 
-[proxy-runner] ===== 代理尝试 6/76 =====
+[proxy-runner] ===== 代理尝试 6/66 =====
 [proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11015
 ...
 [登录阶段] state=turnstile_token_ready，token length=773
@@ -334,7 +331,7 @@ error_x.png
 
 ## 🐧 GitHub Actions Linux 运行环境
 
-Workflow 是本项目唯一支持的运行方式：Ubuntu、Node.js 24、Xvfb，以及由 Playwright 依赖步骤准备的 Chrome。Workflow 会执行 `npm ci`，下载代理（Webshare 列表 + 订阅 sing-box 本地端口），通过代理预检目标登录地址，使用 Playwright 原生代理配置启动浏览器，按顺序处理账号并上传截图 Artifact。job 总超时 40 分钟。
+Workflow 是本项目唯一支持的运行方式：Ubuntu、Node.js 24、Xvfb，以及由 Playwright 依赖步骤准备的 Chrome。Workflow 会执行 `npm ci`，启动订阅代理（sing-box 本地端口），通过代理预检目标登录地址，使用 Playwright 原生代理配置启动浏览器，按顺序处理账号并上传截图 Artifact。job 总超时 40 分钟。
 
 ---
 
@@ -375,13 +372,13 @@ TG_CHAT_ID
 
 ## 🧯 常见问题
 
-### 1. `WEBSHARE_PROXY_LIST_URL is empty`
+### 1. Webshare 代理
 
-说明你没有配置 Webshare 下载链接。只要同时配置了 `PROXY_SUB_URL`，仍然会用订阅节点轮换；两者都没有时，脚本会不走代理直接运行。
+当前 workflow 已去掉 Webshare 拉取步骤，只用 `PROXY_SUB_URL` 的订阅代理。`WEBSHARE_PROXY_LIST_URL` 的配置说明保留在上面，以后要恢复时把 workflow 里的 `Download proxy list` 步骤加回来即可。
 
 ### 2. `PROXY_SUB_URL is empty, skipping subscription proxies.`
 
-说明没有配置订阅链接，这一步跳过。只配 Webshare 或直连也能跑。
+说明没有配置订阅链接，这一步跳过（当前 workflow 没有其它代理来源，会走直连）。
 
 ### 3. `Proxy line format invalid`
 
@@ -391,7 +388,7 @@ TG_CHAT_ID
 IP:PORT:USERNAME:PASSWORD
 ```
 
-请检查 Webshare 下载链接的格式设置。（订阅节点走的是本地 `127.0.0.1:PORT` 行，不受此限。）
+该提示只会在使用 Webshare 列表时出现；订阅节点走的是本地 `127.0.0.1:PORT` 行，不受此限。
 
 ### 4. `用户处理完成 | 状态: not_ready`
 

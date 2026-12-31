@@ -12,9 +12,7 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
 
 - **Twice-daily schedule** on GitHub Actions (00:00 and 10:00 UTC) + manual `workflow_dispatch`.
 - **Multi-account** via the `USERS_JSON` secret.
-- **Two proxy sources, used together**:
-  - Webshare list downloaded from `WEBSHARE_PROXY_LIST_URL`.
-  - A v2rayN-style base64 subscription (`ss://` / `vless://` / `vmess://`) from `PROXY_SUB_URL`, converted by `tools/sub_to_singbox.js` into a sing-box config with one local mixed inbound per node (`127.0.0.1:11001 … 11066`, all nodes in the subscription per run).
+- **Subscription proxies only (for now)**: a v2rayN-style base64 subscription (`ss://` / `vless://` / `vmess://`) from `PROXY_SUB_URL`, converted by `tools/sub_to_singbox.js` into a sing-box config with one local mixed inbound per node (`127.0.0.1:11001 … 11066`, all nodes in the subscription per run). The Webshare download step has been temporarily removed from the workflow.
 - **Proxy rotation**: all non-cooling proxies are shuffled and tried one by one; every proxy attempt is a fresh Chrome session.
 - **Cooldowns persisted in Actions cache** (`proxy-cooldown.json`):
   - login captcha failures: 10 minutes (`CAPTCHA_COOLDOWN_MINUTES`)
@@ -37,7 +35,8 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
    Multiple accounts are a JSON array of the same objects.
 4. **(Recommended) Proxy secrets**
 
-   ### `WEBSHARE_PROXY_LIST_URL` (optional)
+   ### `WEBSHARE_PROXY_LIST_URL` (not used by the current workflow)
+   The Webshare download step has been temporarily removed; the workflow uses only subscription nodes now. Kept here in case it is restored.
    The Webshare proxy list download URL. Its list lines are normally:
    ```text
    IP:PORT:USERNAME:PASSWORD
@@ -55,10 +54,10 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
    1. downloads sing-box 1.14.12 (linux-amd64, glibc) from the SagerNet GitHub release;
    2. runs `node tools/sub_to_singbox.js`: fetches the subscription, parses the nodes, takes up to `SINGBOX_NODE_LIMIT` nodes (the workflow sets **66**, i.e. all parsed nodes; the script default is 24), writes `singbox-config.json` (one mixed inbound `127.0.0.1:11001+i` per node, routed to that node) and `singbox-proxies.txt` (`127.0.0.1:PORT` lines);
    3. `sing-box check -c singbox-config.json`, starts `sing-box run` in the background;
-   4. appends `singbox-proxies.txt` to `proxies.txt`, so `proxy_runner.js` rotates through Webshare + subscription nodes in one shuffled pool (e.g. 10 + 66 = 76 candidates).
+   4. writes `singbox-proxies.txt` to `proxies.txt` (subscription nodes only), so `proxy_runner.js` rotates through the 66 subscription nodes in one shuffled pool.
 
    Optional env knobs for that step: `SINGBOX_NODE_LIMIT` (workflow sets 66; script default 24), `SINGBOX_BASE_PORT` (default 11001).
-   If `PROXY_SUB_URL` is empty the step is skipped; a broken subscription makes the step fail (see `[sub_to_singbox]` in the log).
+   If `PROXY_SUB_URL` is empty the step is skipped; without proxies.txt the runner goes direct. A broken subscription makes the step fail (see `[sub_to_singbox]` in the log).
 
 5. **(Optional) Telegram**: `TG_BOT_TOKEN` (from @BotFather) and `TG_CHAT_ID`.
 
@@ -71,19 +70,17 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
 Proxy preparation:
 
 ```text
-Downloading Webshare proxy list...
-Proxy list downloaded. Lines: 10
 [sub_to_singbox] subscription links: 66
 [sub_to_singbox] wrote singbox-config.json with 66 nodes, ports 11001..11066
 ...
-[proxy-runner] proxies.txt 共 76 条有效代理
-[proxy-runner] 有效代理 76 条，冷却后候选 76 条，本轮最多检查 76 条
+[proxy-runner] proxies.txt 共 66 条有效代理
+[proxy-runner] 有效代理 66 条，冷却后候选 66 条，本轮最多检查 66 条
 ```
 
 Rotation:
 
 ```text
-[proxy-runner] ===== 代理尝试 1/76 =====
+[proxy-runner] ===== 代理尝试 1/66 =====
 [proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11018
 ...
 [登录阶段] 检测到 Turnstile 错误码 600010，立即结束等待
@@ -91,7 +88,7 @@ Rotation:
 [proxy-runner] 代理 127.0.0.1:11018 冷却至 ...，原因: login_captcha_from_action_renew
 [proxy-runner] 选择下一个代理
 
-[proxy-runner] ===== 代理尝试 6/76 =====
+[proxy-runner] ===== 代理尝试 6/66 =====
 [proxy-runner] 设置 HTTP_PROXY=127.0.0.1:11015
 ...
 [登录阶段] state=turnstile_token_ready，token length=773
@@ -163,8 +160,8 @@ Every run uploads the `screenshots` artifact (run page → Artifacts). Possible 
 
 ## 🧯 FAQ
 
-1. **`WEBSHARE_PROXY_LIST_URL is empty`** — Webshare list not configured. If `PROXY_SUB_URL` is set, subscription nodes are still used; if neither is set the run goes direct (no proxy).
-2. **`PROXY_SUB_URL is empty, skipping subscription proxies.`** — the sing-box step is skipped.
+1. **Webshare** — the Webshare download step has been removed from the workflow; only `PROXY_SUB_URL` subscription nodes are used now. (`WEBSHARE_PROXY_LIST_URL` docs above are kept for restoring it later.)
+2. **`PROXY_SUB_URL is empty, skipping subscription proxies.`** — the sing-box step is skipped; without proxies.txt the run goes direct.
 3. **`Proxy line format invalid`** — the Webshare list is not `IP:PORT:USERNAME:PASSWORD`; check the download-URL format. Subscription nodes are local `127.0.0.1:PORT` lines and are unaffected.
 4. **Lots of `Turnstile 错误码 600010`** — Cloudflare treats that exit/session as a bot. Every new proxy is a fresh Chrome session; the first failed token attempt ends the session and the runner moves to the next proxy. That is why `PROXY_SUB_URL` with many different exit IPs is recommended.
 5. **`[sub_to_singbox] ...` errors** — subscription expired/reset (renew it and update the `PROXY_SUB_URL` secret), or the subscription is not base64 v2rayN format (`ss://` / `vless://` / `vmess://`). A single dead node only makes that one local port fail preflight.
