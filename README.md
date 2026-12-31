@@ -142,6 +142,29 @@ sing-box check 校验配置
 
 ---
 
+## 🍪 已登录 Cookie（可选，推荐）
+
+如果你能在本地浏览器登录 dashboard.katabump.com，可以把登录后的 cookie 导出成 JSON 放进 Secret `KATABUMP_COOKIES`，直接跳过登录页和 Turnstile：
+
+```json
+[{"name":"kata_t","value":"...","domain":".dashboard.katabump.com","path":"/","secure":false,"httpOnly":false,"expirationDate":1814085636.5,"sameSite":"unspecified"},
+ {"name":"katabump_s","value":"...","domain":".dashboard.katabump.com","path":"/","secure":true,"httpOnly":true,"expirationDate":1799477041.9,"sameSite":"lax"}]
+```
+
+（扩展导出的整份 JSON 也行，脚本会取里面的 `cookies` 数组。）
+
+配置后每次运行：
+
+- 注入 cookie，直接打开 `/dashboard`，跳过登录页和 Turnstile；
+- 浏览器用抓 cookie 时的身份（macOS Chrome 159 UA + `zh-CN`），并关闭 stealth 插件的 UA 覆盖——UA / 语言对不上时服务端会踢掉会话、跳回 `/auth/login`；
+- cookie 登录成功后会 POST `/api-client/set-lang` 把站点界面切回英文（zh-CN 下按钮是「续期」，选择器匹配不上）；
+- cookie 失效（被重定向到登录页）时会自动退回原来的 Turnstile 登录流程；
+- 每次运行发给 Telegram 的最终通知里会附加一行 cookie 有效期：剩不到 48 小时是 ⚠️ 提醒、已过期是 ❌，需要重新导出并更新 Secret。
+
+没有配置 `KATABUMP_COOKIES` 时，行为和以前完全一样（登录页 + Turnstile）。
+
+---
+
 ## 📬 Telegram 通知（可选）
 
 如果希望续期成功、暂未到续期时间、登录失败等状态推送到 Telegram，可以添加：
@@ -359,6 +382,7 @@ Workflow 是本项目唯一支持的运行方式：Ubuntu、Node.js 24、Xvfb，
 ```text
 USERS_JSON
 KataBump 邮箱密码
+KATABUMP_COOKIES（登录 cookie）
 PROXY_SUB_URL（机场订阅链接）
 WEBSHARE_PROXY_LIST_URL
 HTTP_PROXY 完整链接

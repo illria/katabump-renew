@@ -70,12 +70,10 @@ jobs:
 
     - name: Start subscription proxies (sing-box)
       env:
-        # 暂时只用 EXTRA_PROXY_LINKS 里的手动节点测试，停用订阅
-        PROXY_SUB_URL: ''
-        EXTRA_PROXY_LINKS: ${{ secrets.EXTRA_PROXY_LINKS }}
+        PROXY_SUB_URL: ${{ secrets.PROXY_SUB_URL }}
         SINGBOX_NODE_LIMIT: '66'
       run: |
-        if [ -n "$PROXY_SUB_URL" ] || [ -n "$EXTRA_PROXY_LINKS" ]; then
+        if [ -n "$PROXY_SUB_URL" ]; then
           set -e
           echo "Installing sing-box..."
           curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 \
@@ -91,10 +89,10 @@ jobs:
           echo $! > singbox.pid
           sleep 4
           cp singbox-proxies.txt proxies.txt
-          echo "proxies.txt lines (subscription only): $(wc -l < proxies.txt)"
+          echo "proxies.txt lines (subscription): $(wc -l < proxies.txt)"
           head -3 singbox.log || true
         else
-          echo "PROXY_SUB_URL is empty, skipping subscription proxies."
+          echo "PROXY_SUB_URL is empty, no subscription proxies this run."
         fi
 
     - name: Syntax Check
@@ -106,7 +104,6 @@ jobs:
         TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
         TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         PROXY_COOLDOWN_HOURS: '3'
-        DISABLE_DIRECT_FALLBACK: '1'
         KATABUMP_COOKIES: ${{ secrets.KATABUMP_COOKIES }}
       run: |
         xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" node proxy_runner.js

@@ -203,6 +203,37 @@ function buildFinalSummary(finalCode, finalResult, attempts, maxAttempts = attem
     };
 }
 
+function getCookieExpiryInfo(env = process.env) {
+    const raw = env.KATABUMP_COOKIES;
+    if (!raw) return null;
+    try {
+        const data = JSON.parse(raw);
+        const list = Array.isArray(data) ? data : (data && Array.isArray(data.cookies) ? data.cookies : []);
+        const times = list
+            .map(c => Number(c && (c.expirationDate !== undefined ? c.expirationDate : c.expires)))
+            .filter(n => Number.isFinite(n) && n > 0);
+        if (times.length === 0) return null;
+        const expiresAtMs = Math.min(...times) * 1000;
+        return { expiresAt: new Date(expiresAtMs), remainingMs: expiresAtMs - Date.now() };
+    } catch (e) {
+        return null;
+    }
+}
+
+function formatCookieExpiryLine(env = process.env) {
+    const info = getCookieExpiryInfo(env);
+    if (!info) return null;
+    const utc = info.expiresAt.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+    const hours = info.remainingMs / 3600000;
+    if (info.remainingMs <= 0) {
+        return `❌ KATABUMP_COOKIES 已过期（${utc}），请重新导出 cookie 更新 Secret`;
+    }
+    if (hours <= 48) {
+        return `⚠️ KATABUMP_COOKIES 即将过期：${utc}（还剩约 ${Math.max(1, Math.round(hours))} 小时），请重新导出 cookie 更新 Secret`;
+    }
+    return `🍪 KATABUMP_COOKIES 有效期至 ${utc}（还剩 ${Math.floor(hours / 24)} 天）`;
+}
+
 function formatFinalNotification(summary) {
     const titles = {
         success: '✅ KataBump 自动续期完成',
@@ -233,6 +264,8 @@ function formatFinalNotification(summary) {
     }
     lines.push(`最终状态：${summary.status}`);
     if (summary.message) lines.push(`原因：${summary.message}`);
+    const cookieLine = formatCookieExpiryLine();
+    if (cookieLine) lines.push(cookieLine);
     return lines.join('\n');
 }
 
@@ -861,6 +894,8 @@ module.exports = {
     makeAttemptRecord,
     buildFinalSummary,
     formatFinalNotification,
+    getCookieExpiryInfo,
+    formatCookieExpiryLine,
     normalizeTimeoutMinutes,
     runChildWithTimeout,
     ACTION_TIMEOUT_MINUTES,

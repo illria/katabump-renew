@@ -66,6 +66,20 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
 
 ---
 
+## 🍪 Logged-in cookie (optional, recommended)
+
+You can export the cookies of a logged-in dashboard.katabump.com session as JSON and store them in the `KATABUMP_COOKIES` secret (a flat array, or the whole extension export containing a `cookies` array). When set, the run:
+
+- injects the cookies and opens `/dashboard` directly, skipping the login page and Turnstile;
+- uses the same browser identity as the capture (macOS Chrome 159 UA + `zh-CN`) and disables the stealth plugin's UA override (otherwise the server drops the session and redirects to `/auth/login`);
+- POSTs `/api-client/set-lang` to switch the site UI back to English;
+- falls back to the normal Turnstile login flow if the cookie is rejected (redirected to `/auth/login`);
+- appends a cookie-expiry line to the Telegram final notification (⚠️ when < 48 h left, ❌ when expired).
+
+Without `KATABUMP_COOKIES` the behaviour is unchanged (login page + Turnstile).
+
+---
+
 ## 🧪 Reading a run
 
 Proxy preparation:

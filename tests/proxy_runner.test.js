@@ -434,6 +434,17 @@ function tests() {
         assert.ok(cleaned.https_proxy.includes('1.2.3.4:8080'));
     }
 
+    // cookie expiry line (KATABUMP_COOKIES)
+    const futureExp = Math.floor(Date.now() / 1000) + 5 * 24 * 3600;
+    const cookieFuture = mod.formatCookieExpiryLine({ KATABUMP_COOKIES: JSON.stringify([{ name: 'katabump_s', value: 'x', expirationDate: futureExp }]) });
+    assert.ok(cookieFuture && cookieFuture.includes('有效期至'), 'cookie expiry line for valid cookie');
+    const cookieExpired = mod.formatCookieExpiryLine({ KATABUMP_COOKIES: JSON.stringify([{ name: 'katabump_s', value: 'x', expirationDate: Math.floor(Date.now() / 1000) - 60 }]) });
+    assert.ok(cookieExpired && cookieExpired.includes('已过期'), 'cookie expiry line for expired cookie');
+    const cookieSoon = mod.formatCookieExpiryLine({ KATABUMP_COOKIES: JSON.stringify([{ name: 'katabump_s', value: 'x', expirationDate: Math.floor(Date.now() / 1000) + 3600 }]) });
+    assert.ok(cookieSoon && cookieSoon.includes('即将过期'), 'cookie expiry line for almost-expired cookie');
+    assert.strictEqual(mod.formatCookieExpiryLine({}), null);
+    assert.ok(mod.formatFinalNotification(notReadySummary).includes('最终状态：not_ready'));
+
     console.log('[proxy-runner tests] all tests passed');
 }
 
