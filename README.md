@@ -246,7 +246,7 @@ Run workflow
 
 ```text
 登录验证码类失败（login_captcha_required）：CAPTCHA_COOLDOWN_MINUTES，默认 10 分钟
-网络类失败（proxy_retry）：PROXY_COOLDOWN_HOURS，默认 26 小时
+网络类失败（proxy_retry）：PROXY_COOLDOWN_HOURS，默认 26 小时（当前 workflow 在 Run proxy runner 步骤里设为 3 小时，避免误伤当天下一次定时运行）
 ```
 
 冷却记录保存在 `proxy-cooldown.json`，通过 Actions 缓存跨运行保留；过期的记录会在下次运行时自动清理。

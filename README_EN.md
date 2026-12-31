@@ -16,7 +16,7 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
 - **Proxy rotation**: all non-cooling proxies are shuffled and tried one by one; every proxy attempt is a fresh Chrome session.
 - **Cooldowns persisted in Actions cache** (`proxy-cooldown.json`):
   - login captcha failures: 10 minutes (`CAPTCHA_COOLDOWN_MINUTES`)
-  - proxy network failures: 26 hours (`PROXY_COOLDOWN_HOURS`)
+  - proxy network failures: 26 hours (`PROXY_COOLDOWN_HOURS`); the workflow sets `PROXY_COOLDOWN_HOURS: '3'` in the Run proxy runner step
 - **Turnstile handling**: wait 10 s for an auto token; if none, click the checkbox once. If that click does not produce a token (e.g. error `600010`), the session is abandoned immediately and the next proxy is tried.
 - **Direct fallback**: if every proxy fails with a rotation-type failure (network or login captcha), one direct (no proxy) attempt is made at the end.
 - **Explicit outcomes**: `success`, `not_ready`, `already_renewed`, `login_failed`, `captcha_required`, `proxy_retry`, `error`.
