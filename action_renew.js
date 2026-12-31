@@ -1630,6 +1630,8 @@ function getUserExitCode(runStatus) {
             return EXIT_CODE.LOGIN_FAILED;
         case 'login_captcha_required':
             return EXIT_CODE.PROXY_RETRY;
+        case 'proxy_retry':
+            return EXIT_CODE.PROXY_RETRY;
         case 'captcha_required':
             return EXIT_CODE.RENEW_CAPTCHA_FAILED;
         case 'error':
@@ -2505,8 +2507,18 @@ async function runMain() {
             }
         } catch (err) {
             console.error(`Error processing user:`, err);
-            runStatus = 'error';
-            blockMessage = err.message;
+            const errMessage = err && err.message ? err.message : String(err);
+            // 通过不稳定代理时常见：page.goto 超时 / net::ERR_* / 页面被关闭等。
+            // 这类是出口问题，按 PROXY_RETRY 处理，让 proxy_runner 换下一条代理，
+            // 而不是 FATAL 直接终止整轮。
+            const isProxyTransportError = /page\.goto|net::ERR_|Timeout \d+ms exceeded|Target page, context or browser has been closed|browser has been closed|frame was detached/i.test(errMessage);
+            if (isProxyTransportError) {
+                console.error('   >> 导航/网络类异常，按代理问题处理 (PROXY_RETRY)');
+                runStatus = 'proxy_retry';
+            } else {
+                runStatus = 'error';
+            }
+            blockMessage = errMessage;
         } finally {
             const cleanupResult = await finalizeAccountResources({
                 page,
@@ -2567,7 +2579,7 @@ async function runMain() {
         const userExitCode = getUserExitCode(runStatus);
         overallExitCode = mergeExitCode(overallExitCode, userExitCode);
 
-        if (runStatus === 'error') {
+        if (runStatus === 'error' || runStatus === 'proxy_retry') {
             shouldStopAllUsers = true;
         }
 
