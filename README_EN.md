@@ -57,6 +57,7 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
    4. writes `singbox-proxies.txt` to `proxies.txt` (subscription nodes only), so `proxy_runner.js` rotates through the 66 subscription nodes in one shuffled pool.
 
    Optional env knobs for that step: `SINGBOX_NODE_LIMIT` (workflow sets 66; script default 24), `SINGBOX_BASE_PORT` (default 11001).
+   Extra manual nodes: set the `EXTRA_PROXY_LINKS` secret (one `ss://` / `vless://` / `vmess://` URI per line); they are added to the node list first so they survive the `SINGBOX_NODE_LIMIT` cut.
    If `PROXY_SUB_URL` is empty the step is skipped; without proxies.txt the runner goes direct. A broken subscription makes the step fail (see `[sub_to_singbox]` in the log).
 
 5. **(Optional) Telegram**: `TG_BOT_TOKEN` (from @BotFather) and `TG_CHAT_ID`.

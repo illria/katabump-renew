@@ -138,6 +138,7 @@ sing-box check 校验配置
 - 订阅里的节点如果失效/超时，只会影响那一条代理：预检失败会记为 `proxy_retry` 进入冷却，其余代理继续。
 - 如果 `PROXY_SUB_URL` 为空，这一步会跳过；此时 `proxies.txt` 不存在，`proxy_runner` 会直连运行。
 - 如果订阅链接失效导致解析出 0 个节点，`sub_to_singbox.js` 会报错、该步骤失败（日志里看 `[sub_to_singbox]`）。
+- 额外手动指定的节点：设置 Secret `EXTRA_PROXY_LINKS`（一行一条 `ss://` / `vless://` / `vmess://` 链接），会追加进候选池并排在最前面（优先分配端口，不受 `SINGBOX_NODE_LIMIT` 截断影响）。
 
 ---
 

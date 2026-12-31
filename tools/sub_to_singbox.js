@@ -133,20 +133,29 @@ async function main() {
     const configPath = process.argv[2] || 'singbox-config.json';
     const proxiesPath = process.argv[3] || 'singbox-proxies.txt';
     const subUrl = process.env.PROXY_SUB_URL;
-    if (!subUrl) {
-        console.log('[sub_to_singbox] PROXY_SUB_URL is empty, skip');
+    const extraLinks = String(process.env.EXTRA_PROXY_LINKS || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+    let links = [];
+    if (subUrl) {
+        const resp = await axios.get(subUrl, {
+            responseType: 'text',
+            timeout: 60000,
+            transformResponse: [(data) => data],
+            headers: { 'User-Agent': 'v2rayN/6.0' }
+        });
+        const decoded = b64decode(resp.data);
+        links = decoded.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        console.log(`[sub_to_singbox] subscription links: ${links.length}`);
+    } else {
+        console.log('[sub_to_singbox] PROXY_SUB_URL is empty, skip subscription');
+    }
+    if (!subUrl && extraLinks.length === 0) {
+        console.log('[sub_to_singbox] no proxy source configured, skip');
         return;
     }
-
-    const resp = await axios.get(subUrl, {
-        responseType: 'text',
-        timeout: 60000,
-        transformResponse: [(data) => data],
-        headers: { 'User-Agent': 'v2rayN/6.0' }
-    });
-    const decoded = b64decode(resp.data);
-    const links = decoded.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    console.log(`[sub_to_singbox] subscription links: ${links.length}`);
 
     const nodes = [];
     for (const link of links) {
@@ -155,10 +164,29 @@ async function main() {
     }
     console.log(`[sub_to_singbox] parsable nodes: ${nodes.length}`);
 
+    // 额外手动指定的节点（EXTRA_PROXY_LINKS，一行一条，支持 ss/vless/vmess 链接）
+    const extraNodes = [];
+    for (const link of extraLinks) {
+        const ob = parseLink(link);
+        if (ob && ob.server && ob.server_port) extraNodes.push(ob);
+    }
+    if (extraLinks.length > 0) {
+        console.log(`[sub_to_singbox] extra links: ${extraLinks.length}, parsed: ${extraNodes.length}`);
+    }
+
     // 固定顺序（按 server:port 排序）：本地端口与节点一一对应，
     // proxy-cooldown.json 里按 127.0.0.1:PORT 保存的冷却记录跨运行仍然指向同一个节点。
     nodes.sort((a, b) => `${a.server}:${a.server_port}`.localeCompare(`${b.server}:${b.server_port}`));
-    const chosen = nodes.slice(0, Math.max(1, NODE_LIMIT));
+    // 额外节点排最前面，NODE_LIMIT 截断时不会被丢掉
+    const seenKeys = new Set();
+    const ordered = [];
+    for (const node of [...extraNodes, ...nodes]) {
+        const key = `${node.server}:${node.server_port}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        ordered.push(node);
+    }
+    const chosen = ordered.slice(0, Math.max(1, NODE_LIMIT));
 
     const inbounds = [];
     const outbounds = [];
