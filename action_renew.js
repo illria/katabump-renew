@@ -319,9 +319,19 @@ function waitForChromePort(port, child, timeoutMs = CHROME_BOOT_TIMEOUT_MS) {
     });
 }
 
+const COOKIE_MODE_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+
 async function launchChrome() {
     activeChromeUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), `katabump-chrome-${process.pid}-`));
     const launchOptions = buildBrowserLaunchOptions(PROXY_CONFIG);
+    // 用 KATABUMP_COOKIES 恢复会话时，浏览器身份要和抓 cookie 的那台浏览器一致
+    // （UA / 语言不一致时，服务端会把 katabump_s 会话 cookie 直接踢掉、跳回 /auth/login）。
+    if (process.env.KATABUMP_COOKIES) {
+        launchOptions.args = (launchOptions.args || []).filter(a => !/^--(accept-)?lang=/i.test(a));
+        launchOptions.userAgent = COOKIE_MODE_USER_AGENT;
+        launchOptions.locale = 'zh-CN';
+        console.log('[Cookie] cookie 模式：使用抓取时的 UA (macOS Chrome 159) 和 zh-CN 语言');
+    }
     console.log(`正在启动 Chrome (路径: ${CHROME_PATH})，playwright-extra stealth 已启用...`);
 
     try {
