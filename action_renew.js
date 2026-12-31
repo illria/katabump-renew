@@ -597,19 +597,29 @@ async function attemptTurnstileSingleClick(page) {
         return { sent: false, x: null, y: null, urlBefore: null };
     }
     const { box, url } = target;
-    // 固定左侧 checkbox 区域（已验证过的点）
-    const x = box.x + 28;
-    const y = box.y + box.height / 2;
+    // 左侧 checkbox 区域，加一点随机抖动，避免每次都点在同一个像素
+    const x = box.x + 28 + (Math.random() * 5 - 2.5);
+    const y = box.y + box.height / 2 + (Math.random() * 6 - 3);
     console.log(`[登录阶段] challenge frame 已找到`);
     console.log(`[登录阶段] challenge box: x=${box.x.toFixed(1)} y=${box.y.toFixed(1)} w=${box.width.toFixed(1)} h=${box.height.toFixed(1)}`);
     console.log(`[登录阶段] 本轮只点击一次 checkbox: (${x.toFixed(1)}, ${y.toFixed(1)}) url=${(url || '').substring(0, 90)}`);
 
     try {
-        await page.mouse.move(x - 25, y - 12, { steps: 6 });
-        await page.waitForTimeout(100 + Math.random() * 100);
-        const ok = await cdpClickAt(page, x, y, 'checkbox-left-28');
-        console.log(`[登录阶段] 点击事件实际发送=${ok}`);
-        return { sent: ok, x, y, urlBefore: url || '' };
+        // 模仿真人接近 checkbox 的鼠标轨迹：从斜下方分多段小步移过来，中途停顿，
+        // 在 checkbox 上 hover 一会再按下，而不是直线瞬移 + 立刻点击。
+        const startX = x - (50 + Math.random() * 70);
+        const startY = y + (25 + Math.random() * 55);
+        await page.mouse.move(startX, startY, { steps: 3 + Math.floor(Math.random() * 4) });
+        await page.waitForTimeout(120 + Math.random() * 220);
+        await page.mouse.move(x - (12 + Math.random() * 20), y - (8 + Math.random() * 10), { steps: 5 + Math.floor(Math.random() * 4) });
+        await page.waitForTimeout(90 + Math.random() * 160);
+        await page.mouse.move(x, y, { steps: 6 + Math.floor(Math.random() * 5) });
+        await page.waitForTimeout(220 + Math.random() * 420);
+        await page.mouse.down();
+        await page.waitForTimeout(50 + Math.random() * 90);
+        await page.mouse.up();
+        console.log(`[登录阶段] 点击事件实际发送=true`);
+        return { sent: true, x, y, urlBefore: url || '' };
     } catch (e) {
         console.log(`[登录阶段] 单次点击失败: ${e.message}`);
         return { sent: false, x, y, urlBefore: url || '' };
@@ -1173,7 +1183,7 @@ async function solveLoginTurnstile(page, totalTimeoutMs = 240000) {
 
         console.log('[登录阶段] state=turnstile_widget_ready');
 
-        const autoOk = await waitForAutoTurnstileToken(page, 10000);
+        const autoOk = await waitForAutoTurnstileToken(page, 8000 + Math.floor(Math.random() * 4000));
         if (autoOk) {
             return { ok: true, state: 'turnstile_token_ready', message: 'Turnstile token ready (auto)' };
         }
