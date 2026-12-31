@@ -107,6 +107,7 @@ jobs:
         TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         PROXY_COOLDOWN_HOURS: '3'
         DISABLE_DIRECT_FALLBACK: '1'
+        KATABUMP_COOKIES: ${{ secrets.KATABUMP_COOKIES }}
       run: |
         xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" node proxy_runner.js
 

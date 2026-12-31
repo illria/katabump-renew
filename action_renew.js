@@ -1528,6 +1528,56 @@ async function ensureScreenshotsDir() {
 // ============================================================
 //  多账号退出码聚合
 // ============================================================
+function parseCookieEnv() {
+    const raw = process.env.KATABUMP_COOKIES;
+    if (!raw) return [];
+    try {
+        const data = JSON.parse(raw);
+        const list = Array.isArray(data) ? data : (Array.isArray(data.cookies) ? data.cookies : []);
+        return list.filter(c => c && c.name && c.value).map(c => {
+            const cookie = {
+                name: c.name,
+                value: c.value,
+                domain: c.domain || '.dashboard.katabump.com',
+                path: c.path || '/'
+            };
+            if (typeof c.expirationDate === 'number') cookie.expires = c.expirationDate;
+            if (typeof c.expires === 'number') cookie.expires = c.expires;
+            if (c.httpOnly !== undefined) cookie.httpOnly = !!c.httpOnly;
+            if (c.secure !== undefined) cookie.secure = !!c.secure;
+            const ss = String(c.sameSite || '').toLowerCase();
+            if (ss === 'lax') cookie.sameSite = 'Lax';
+            else if (ss === 'strict') cookie.sameSite = 'Strict';
+            else if (ss === 'none') cookie.sameSite = 'None';
+            return cookie;
+        });
+    } catch (e) {
+        console.error('[Cookie] KATABUMP_COOKIES 解析失败:', e.message);
+        return [];
+    }
+}
+
+async function tryRestoreCookieSession(page) {
+    const cookies = parseCookieEnv();
+    if (cookies.length === 0) return false;
+    try {
+        await page.context().addCookies(cookies);
+        console.log(`[Cookie] 已注入 ${cookies.length} 条 cookie，尝试直接打开 dashboard...`);
+        await page.goto('https://dashboard.katabump.com/dashboard', { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await page.waitForTimeout(1500);
+        const url = page.url();
+        console.log(`[Cookie] 打开 dashboard 后 URL: ${url}`);
+        if (/\/auth\/login/i.test(url)) {
+            console.log('[Cookie] cookie 已失效（被重定向到登录页），退回正常登录流程');
+            return false;
+        }
+        return true;
+    } catch (e) {
+        console.log('[Cookie] 使用 cookie 恢复会话失败:', e.message);
+        return false;
+    }
+}
+
 function getUserExitCode(runStatus) {
     switch (runStatus) {
         case 'success':
@@ -1725,6 +1775,11 @@ async function runMain() {
             context = preparedPage.context;
             page = preparedPage.page;
 
+            // 0. 配置了已登录 cookie（KATABUMP_COOKIES）时，先尝试直接恢复会话，跳过登录页和 Turnstile
+            const cookieSessionOk = await tryRestoreCookieSession(page);
+            if (cookieSessionOk) {
+                console.log('[Cookie] 已用保存的登录 cookie 恢复会话，跳过登录页与 Turnstile');
+            } else {
             // 1. 访问登录页
             console.log('访问登录页面...');
             await page.goto(TARGET_LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -1854,6 +1909,8 @@ async function runMain() {
                 } catch (e) {
                     console.log('登录操作遇到异常 (可能是已登录或超时):', e.message);
                 }
+            }
+
             }
 
             // 2. 登录后进入 dashboard（多策略 fallback）
