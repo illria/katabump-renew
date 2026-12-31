@@ -160,17 +160,18 @@ sing-box check 校验配置
 
 ## ⏰ 运行时间
 
-当前 workflow 默认每天运行一次：
+当前 workflow 默认每天运行两次（多给 Turnstile 几次机会）：
 
 ```yaml
 - cron: '0 0 * * *'
+- cron: '0 10 * * *'
 ```
 
 对应时间：
 
 ```text
-UTC 00:00
-北京时间 08:00
+UTC 00:00 / 10:00
+北京时间 08:00 / 18:00
 ```
 
 你也可以进入 GitHub 仓库的 **Actions** 页面，手动点击：

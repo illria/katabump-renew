@@ -10,7 +10,7 @@ It is designed for **GitHub Actions on Ubuntu/Linux**.
 
 ## ✨ Features
 
-- **Daily schedule** on GitHub Actions (00:00 UTC) + manual `workflow_dispatch`.
+- **Twice-daily schedule** on GitHub Actions (00:00 and 10:00 UTC) + manual `workflow_dispatch`.
 - **Multi-account** via the `USERS_JSON` secret.
 - **Two proxy sources, used together**:
   - Webshare list downloaded from `WEBSHARE_PROXY_LIST_URL`.
